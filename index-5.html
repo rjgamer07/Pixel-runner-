@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Pixel Valley Runner</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#102b45;font-family:Arial,sans-serif}
+#game{display:block;width:100vw;height:100vh;image-rendering:pixelated;touch-action:none}
+#hud{position:fixed;top:12px;left:14px;z-index:3;color:#fff;text-shadow:3px 3px #15213a;font-weight:900;font-size:clamp(18px,4vw,30px);line-height:1.2;pointer-events:none}
+#hud span{color:#ffd447}
+#hint{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:4;color:#fff;background:#0008;padding:9px 14px;border-radius:18px;font-size:13px;text-align:center;pointer-events:none}
+#start{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:linear-gradient(#173b5ecc,#09192ccc)}
+.card{width:min(90vw,420px);padding:28px 22px;text-align:center;border:4px solid #fff;background:#244866;box-shadow:0 10px 0 #12243a;color:#fff}
+.card h1{margin:0 0 10px;font-size:clamp(30px,9vw,52px);text-shadow:4px 4px #101c2b}
+.card p{margin:8px 0 20px;opacity:.9}
+button{border:0;border-radius:10px;padding:14px 26px;background:#ffd447;color:#422800;font-weight:900;font-size:20px;box-shadow:0 6px 0 #b67d13}
+button:active{transform:translateY(5px);box-shadow:0 1px 0 #b67d13}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">SCORE: <span id="score">0</span><br>COINS: <span id="coins">0</span></div>
+<div id="hint">Swipe LEFT / RIGHT to move • Tap to jump</div>
+<div id="start">
+  <div class="card">
+    <h1>PIXEL VALLEY</h1>
+    <p>Run, jump and collect coins across the magical valley.</p>
+    <button id="play">PLAY GAME</button>
+  </div>
+</div>
+
+<script>
+const c=document.getElementById('game'),ctx=c.getContext('2d');
+let W,H,DPR;
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+  c.width=W*DPR;c.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener('resize',resize); resize();
+
+const scoreEl=document.getElementById('score'), coinsEl=document.getElementById('coins');
+let running=false,score=0,coins=0,speed=4.1,world=0,last=0;
+let player, platforms=[], coinList=[], particles=[], clouds=[], trees=[];
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function reset(){
+  score=0;coins=0;speed=4.1;world=0;
+  player={x:W*.25,y:H*.55,w:34,h:54,vy:0,onGround:false,lane:1,targetLane:1,frame:0};
+  platforms=[];coinList=[];particles=[];
+  const groundY=H*.78;
+  platforms.push({x:-100,y:groundY,w:W+240,h:90});
+  let x=W+80;
+  for(let i=0;i<14;i++){addPlatform(x,groundY-(i%3===0?35:0));x+=150+Math.random()*125}
+  clouds=Array.from({length:9},(_,i)=>({x:i*190+40,y:35+Math.random()*115,s:.55+Math.random()*.7}));
+  trees=Array.from({length:18},(_,i)=>({x:i*125+Math.random()*80,y:groundY-15,s:.65+Math.random()*.7}));
+  updateHUD();
+}
+function addPlatform(x,y){
+  const w=115+Math.random()*90;
+  platforms.push({x,y,w,h:85});
+  const n=2+Math.floor(Math.random()*3);
+  for(let i=0;i<n;i++) coinList.push({x:x+25+i*34,y:y-35-Math.sin(i/n*Math.PI)*22,r:11,got:false});
+}
+function updateHUD(){scoreEl.textContent=Math.floor(score);coinsEl.textContent=coins}
+
+function drawSky(){
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#42a6d0');g.addColorStop(.58,'#a9d79e');g.addColorStop(1,'#e8bd70');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#fff8'; 
+  for(const cl of clouds){let x=(cl.x-world*.12)%(W+240);if(x<-120)x+=W+240;
+    ctx.fillRect(x,cl.y,70*cl.s,15);ctx.fillRect(x+18*cl.s,cl.y-15*cl.s,52*cl.s,28*cl.s);ctx.fillRect(x+50*cl.s,cl.y-8*cl.s,42*cl.s,20*cl.s);
+  }
+  // distant mountains
+  ctx.fillStyle='#4d7e91'; mountain(0,H*.42,170,180);mountain(260,H*.42,210,150);mountain(570,H*.42,220,185);mountain(900,H*.42,200,165);
+  ctx.fillStyle='#5cae69';mountain(-80,H*.54,300,130);mountain(210,H*.54,310,120);mountain(540,H*.54,320,145);mountain(850,H*.54,300,125);
+  ctx.fillStyle='#7ecb68';ctx.fillRect(0,H*.61,W,H*.18);
+}
+function mountain(x,y,w,h){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+w*.45,y-h);ctx.lineTo(x+w,y);ctx.closePath();ctx.fill()}
+
+function drawTrees(){
+  for(const t of trees){
+    let x=(t.x-world*.28)%(W+160);if(x<-100)x+=W+160;
+    const s=t.s;ctx.fillStyle='#80502e';ctx.fillRect(x-7*s,t.y-72*s,14*s,72*s);
+    ctx.fillStyle='#27704c';ctx.beginPath();ctx.arc(x,t.y-82*s,34*s,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#429b58';ctx.beginPath();ctx.arc(x-18*s,t.y-68*s,22*s,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.arc(x+20*s,t.y-67*s,23*s,0,Math.PI*2);ctx.fill();
+  }
+}
+
+function drawPlatform(p){
+  ctx.fillStyle='#70462f';ctx.fillRect(p.x,p.y,p.w,p.h);
+  ctx.fillStyle='#9a5b3a';ctx.fillRect(p.x,p.y+20,p.w,p.h-20);
+  ctx.fillStyle='#57a948';ctx.fillRect(p.x,p.y,p.w,14);
+  ctx.fillStyle='#8bd55a';ctx.fillRect(p.x,p.y,p.w,5);
+  for(let x=p.x+12;x<p.x+p.w-8;x+=30){
+    ctx.fillStyle='#4b342d';ctx.fillRect(x,p.y+34,10,11);
+    ctx.fillStyle='#b4774b';ctx.fillRect(x+4,p.y+50,12,9);
+  }
+}
+function drawCoin(q){
+  if(q.got)return; const bob=Math.sin((world+q.x)*.06)*4;
+  ctx.fillStyle='#ff9d00';ctx.beginPath();ctx.ellipse(q.x,q.y+bob,11,15,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#ffe65a';ctx.fillRect(q.x-3,q.y-10+bob,6,20);
+  ctx.strokeStyle='#8c5200';ctx.lineWidth=3;ctx.stroke();
+}
+function drawPlayer(){
+  const p=player,run=Math.sin(p.frame*.28)*3;
+  ctx.save();ctx.translate(p.x,p.y);
+  // shadow
+  ctx.fillStyle='#18332d77';ctx.beginPath();ctx.ellipse(0,4,27,7,0,0,Math.PI*2);ctx.fill();
+  // legs
+  ctx.strokeStyle='#3a2424';ctx.lineWidth=9;ctx.lineCap='square';
+  ctx.beginPath();ctx.moveTo(-5,30);ctx.lineTo(-15,48+run);ctx.moveTo(7,30);ctx.lineTo(17,48-run);ctx.stroke();
+  // body
+  ctx.fillStyle='#2d7fbd';ctx.fillRect(-15,-4,30,38);
+  ctx.fillStyle='#65b8ee';ctx.fillRect(-11,0,8,18);
+  // arms
+  ctx.strokeStyle='#f0a46e';ctx.lineWidth=8;
+  ctx.beginPath();ctx.moveTo(-12,2);ctx.lineTo(-25,15+run);ctx.moveTo(12,2);ctx.lineTo(25,-8-run);ctx.stroke();
+  // head
+  ctx.fillStyle='#f2a36e';ctx.beginPath();ctx.arc(0,-22,18,0,Math.PI*2);ctx.fill();
+  // hair
+  ctx.fillStyle='#63351f';ctx.fillRect(-17,-37,34,11);ctx.fillRect(-13,-42,22,8);
+  ctx.fillStyle='#fff';ctx.fillRect(6,-25,7,8);ctx.fillStyle='#222';ctx.fillRect(9,-23,3,4);
+  ctx.fillStyle='#8a432b';ctx.fillRect(4,-12,11,3);
+  ctx.restore();
+}
+
+function spawnParticles(x,y){
+  for(let i=0;i<8;i++)particles.push({x,y,vx:(Math.random()-.5)*4,vy:-Math.random()*4,life:30});
+}
+function update(dt){
+  const f=dt/16.67; world+=speed*f; score+=.16*f; speed=Math.min(7.5,speed+.0007*f);
+  player.frame+=f;
+  // scroll world
+  for(const p of platforms)p.x-=speed*f;
+  for(const q of coinList)q.x-=speed*f;
+  for(const t of trees)t.x-=speed*f;
+  for(const cl of clouds)cl.x-=speed*.15*f;
+  // recycle platforms
+  for(const p of platforms){
+    if(p.x+p.w<-30){const max=Math.max(...platforms.map(z=>z.x+z.w));p.x=max+130+Math.random()*100;p.y=H*.78-(Math.random()<.3?35:0);p.w=115+Math.random()*90;
+      for(let i=0;i<3;i++)coinList.push({x:p.x+25+i*34,y:p.y-35-Math.sin(i/3*Math.PI)*22,r:11,got:false});
+    }
+  }
+  // gravity
+  player.vy+=.55*f; player.y+=player.vy*f;
+  player.x += (player.targetLane*W*.25+W*.13-player.x)*.12*f;
+  player.onGround=false;
+  const feet=player.y+player.h/2;
+  for(const p of platforms){
+    if(player.x+18>p.x && player.x-18<p.x+p.w && feet>=p.y && feet<=p.y+20 && player.vy>=0){
+      player.y=p.y-player.h/2;player.vy=0;player.onGround=true;
+    }
+  }
+  for(const q of coinList){
+    if(!q.got && Math.hypot(player.x-q.x,player.y-q.y)<38){q.got=true;coins++;score+=20;spawnParticles(q.x,q.y)}
+  }
+  coinList=coinList.filter(q=>q.x>-40&&!q.got);
+  particles.forEach(a=>{a.x+=a.vx*f;a.y+=a.vy*f;a.vy+=.18*f;a.life-=f});
+  particles=particles.filter(a=>a.life>0);
+  if(player.y>H+80) gameOver();
+  updateHUD();
+}
+function render(){
+  ctx.clearRect(0,0,W,H);drawSky();drawTrees();
+  for(const p of platforms)if(p.x<W+50&&p.x+p.w>-50)drawPlatform(p);
+  for(const q of coinList)if(q.x>-30&&q.x<W+30)drawCoin(q);
+  for(const a of particles){ctx.fillStyle='#ffe66d';ctx.fillRect(a.x,a.y,5,5)}
+  drawPlayer();
+}
+function loop(t){if(!running)return;const dt=Math.min(34,t-last||16);last=t;update(dt);render();requestAnimationFrame(loop)}
+
+function start(){document.getElementById('start').classList.add('hidden');reset();running=true;last=performance.now();requestAnimationFrame(loop)}
+function gameOver(){running=false;document.getElementById('start').classList.remove('hidden');
+  document.querySelector('.card h1').textContent='GAME OVER';
+  document.querySelector('.card p').textContent=`Score: ${Math.floor(score)} • Coins: ${coins}`;
+  document.getElementById('play').textContent='PLAY AGAIN';
+}
+document.getElementById('play').onclick=start;
+
+function move(dir){if(!running)return;player.targetLane=clamp(player.targetLane+dir,0,2)}
+function jump(){if(running&&player.onGround){player.vy=-12;player.onGround=false}}
+let sx=0,sy=0;
+c.addEventListener('touchstart',e=>{const t=e.changedTouches[0];sx=t.clientX;sy=t.clientY;e.preventDefault()},{passive:false});
+c.addEventListener('touchend',e=>{const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;
+  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy))move(dx>0?1:-1);else jump();e.preventDefault()},{passive:false});
+addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='a')move(-1);if(e.key==='ArrowRight'||e.key==='d')move(1);if(e.key==='ArrowUp'||e.key===' ')jump()});
+reset(); render();
+</script>
+</body>
+</html>
